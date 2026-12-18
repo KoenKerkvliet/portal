@@ -43,8 +43,31 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.sync-emailit-audiences]
-# Aangeroepen door pg_cron (service-role Bearer) en door de admin in het portaal (admin-JWT).
+# Aangeroepen door pg_cron (x-cron-token) en door de admin in het portaal (admin-JWT).
 # De function controleert zelf of de aanroeper admin is.
+verify_jwt = false
+
+# --- pg_cron-functies -------------------------------------------------------
+# De legacy service_role/anon-sleutels staan uit, dus pg_cron kan geen geldige
+# Supabase-JWT meer meesturen. Deze functies controleren zelf de header
+# x-cron-token (zie _shared/cronAuth.ts en supabase/cron-token.sql). Met
+# verify_jwt = true zou de gateway ze allemaal met 401 weigeren.
+
+[functions.process-recurring-invoices]
+verify_jwt = false
+
+[functions.send-payment-reminders]
+verify_jwt = false
+
+[functions.weekly-unprocessed-reminder]
+verify_jwt = false
+
+[functions.bunq-sync]
+# Ook de "Verversen"-knop op Financiën; de function verifieert de admin-sessie zelf.
+verify_jwt = false
+
+[functions.chat-digest]
+# Eigen check op x-cron-secret (Vault 'cron_secret' via rpc get_cron_secret).
 verify_jwt = false
 
 [functions.mcp]

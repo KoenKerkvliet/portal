@@ -16,21 +16,11 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { publicDocumentUrl } from '../_shared/publicLink.ts'
 import { tryInvoicePdfBase64 } from '../_shared/invoicePdf.ts'
 import type { PdfSettings } from '../_shared/invoicePdfLayout.ts'
+import { isCronRequest } from '../_shared/cronAuth.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
-
-// Rol uit de (door de gateway al geverifieerde) JWT lezen.
-function jwtRole(req: Request): string | null {
-  const auth = req.headers.get('Authorization')
-  if (!auth?.startsWith('Bearer ')) return null
-  const parts = auth.slice(7).split('.')
-  if (parts.length !== 3) return null
-  try {
-    return JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))).role ?? null
-  } catch { return null }
 }
 
 type RecurrenceInterval = 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -290,9 +280,9 @@ async function sendAdminSummary(opts: {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
 
-  // Alleen aanroepbaar door pg_cron (service_role). Voorkomt dat iemand met de
-  // publieke anon-key facturen laat genereren en klantmails triggert.
-  if (jwtRole(req) !== 'service_role') {
+  // Alleen aanroepbaar door pg_cron (x-cron-token, zie _shared/cronAuth.ts).
+  // Voorkomt dat iemand facturen laat genereren en klantmails triggert.
+  if (!(await isCronRequest(req))) {
     return new Response(JSON.stringify({ error: 'Forbidden' }), {
       status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })

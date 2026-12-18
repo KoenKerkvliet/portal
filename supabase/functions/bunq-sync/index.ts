@@ -22,6 +22,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { generateKeypair, signBody } from './crypto.ts'
+import { isCronRequest } from '../_shared/cronAuth.ts'
 
 // Inline (geen import uit ../_shared) zodat de dashboard-editor de function
 // kan bundelen zonder het _shared-pad te kennen.
@@ -548,11 +549,12 @@ function jwtRole(req: Request): string | null {
   } catch { return null }
 }
 
-// Toegestaan: pg_cron (service_role) óf een geverifieerde admin (de "Verversen"-
-// knop in het portaal). Anon/klant wordt geweigerd.
+// Toegestaan: pg_cron (x-cron-token) óf een geverifieerde admin (de "Verversen"-
+// knop in het portaal). Anon/klant wordt geweigerd. verify_jwt staat uit, dus de
+// rol uit de JWT is hier alleen een voorfilter: getUser() verifieert de sessie echt.
 async function isAllowed(req: Request): Promise<boolean> {
+  if (await isCronRequest(req)) return true
   const role = jwtRole(req)
-  if (role === 'service_role') return true
   if (role !== 'authenticated') return false
   const token = (req.headers.get('Authorization') || '').slice(7)
   try {
