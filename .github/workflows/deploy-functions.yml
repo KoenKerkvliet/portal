@@ -31,6 +31,7 @@ jobs:
               continue
             fi
             echo "::group::Deploying $name"
-            supabase functions deploy "$name" --project-ref "$PROJECT_REF"
+            # --yes: nieuere CLI-versies vragen anders om bevestiging en stoppen in CI.
+            supabase functions deploy "$name" --project-ref "$PROJECT_REF" --yes
             echo "::endgroup::"
           done
