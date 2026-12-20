@@ -2,7 +2,12 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import type { PunchCard } from '../../types'
-import { ArrowLeft, Play, Square, RotateCcw, Ticket, Clock, CheckCircle, Loader2 } from 'lucide-react'
+import { ArrowLeft, Play, Square, RotateCcw, Ticket, Clock, CheckCircle, Loader2, PenLine } from 'lucide-react'
+
+const todayLocal = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 export default function OnderhoudTimer() {
   const { projectId } = useParams()
@@ -22,6 +27,9 @@ export default function OnderhoudTimer() {
   const [customStrips, setCustomStrips] = useState<number | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
+  const [manual, setManual] = useState(false)
+  const [workDate, setWorkDate] = useState(todayLocal)
+  const [error, setError] = useState('')
 
   const fetchData = useCallback(async () => {
     if (!projectId) return
@@ -57,6 +65,20 @@ export default function OnderhoudTimer() {
     setRunning(true)
     setStopped(false)
     setConfirmed(false)
+    setManual(false)
+  }
+
+  // Tijd invoeren zonder timer, bijvoorbeeld voor een grote klus die al gedaan is
+  const startManual = () => {
+    setRunning(false)
+    setStopped(true)
+    setConfirmed(false)
+    setManual(true)
+    setSeconds(0)
+    setSuggestedStrips(0)
+    setCustomStrips(0)
+    setWorkDate(todayLocal())
+    setError('')
   }
 
   const stopTimer = () => {
@@ -67,58 +89,67 @@ export default function OnderhoudTimer() {
     const strips = roundedMinutes / 5
     setSuggestedStrips(strips)
     setCustomStrips(null)
+    setWorkDate(todayLocal())
+    setError('')
   }
 
   const resetTimer = () => {
     setRunning(false)
     setStopped(false)
     setConfirmed(false)
+    setManual(false)
     setSeconds(0)
     setSuggestedStrips(0)
     setCustomStrips(null)
+    setError('')
   }
 
   const stripsToUse = customStrips ?? suggestedStrips
+  const minutesToUse = stripsToUse * 5
+  const hoursPart = Math.floor(minutesToUse / 60)
+  const minutesPart = minutesToUse % 60
+  const shortage = Math.max(0, stripsToUse - totalRemaining)
+
+  // Uren/minuten omzetten naar strips, naar boven afgerond op 5 minuten
+  const setDuration = (hours: number, minutes: number) => {
+    const total = Math.max(0, (hours || 0) * 60 + (minutes || 0))
+    setCustomStrips(Math.ceil(total / 5))
+  }
+
+  const formatHM = (min: number) => {
+    const h = Math.floor(min / 60)
+    const m = min % 60
+    if (h === 0) return `${m} min`
+    return m === 0 ? `${h} uur` : `${h} uur ${m} min`
+  }
 
   const confirmLog = async () => {
-    if (!projectId || stripsToUse <= 0) return
+    if (!projectId || stripsToUse <= 0 || shortage > 0) return
     setConfirming(true)
+    setError('')
 
-    let remaining = stripsToUse
-    const now = new Date().toISOString()
+    const workDescription = description.trim() || 'Onderhoudswerkzaamheden'
+    // Vandaag: huidige tijd. Andere dag: midden op die dag (lokale tijd).
+    const usedAt = workDate === todayLocal()
+      ? new Date().toISOString()
+      : new Date(`${workDate}T12:00:00`).toISOString()
 
-    // Process cards oldest first
-    for (const card of cards) {
-      if (remaining <= 0) break
-      const cardRemaining = card.total_punches - card.used_punches
-      if (cardRemaining <= 0) continue
-
-      const toUse = Math.min(remaining, cardRemaining)
-
-      // Insert use records for each strip
-      const uses = Array.from({ length: toUse }, (_, i) => ({
-        punch_card_id: card.id,
-        punch_index: card.used_punches + i + 1,
-        description: description.trim() || 'Onderhoudswerkzaamheden',
-        duration_minutes: 5,
-        used_at: now,
-      }))
-      await supabase.from('punch_card_uses').insert(uses)
-
-      // Update card
-      const newUsed = card.used_punches + toUse
-      const newStatus = newUsed >= card.total_punches ? 'used_up' : 'active'
-      await supabase.from('punch_cards').update({
-        used_punches: newUsed,
-        status: newStatus,
-      }).eq('id', card.id)
-
-      remaining -= toUse
+    // Eén atomaire afschrijving, oudste kaart eerst; bij te weinig saldo wordt niets afgeschreven
+    const { error: rpcError } = await supabase.rpc('deduct_punch_card_time', {
+      p_project_id: projectId,
+      p_strips: stripsToUse,
+      p_description: workDescription,
+      p_used_at: usedAt,
+    })
+    if (rpcError) {
+      setConfirming(false)
+      setError('Afschrijven mislukt: ' + rpcError.message)
+      fetchData()
+      return
     }
 
     // Calculate new total remaining after deduction
     const newTotalRemaining = totalRemaining - stripsToUse
-    const workDescription = description.trim() || 'Onderhoudswerkzaamheden'
 
     // Email clients
     try {
@@ -279,6 +310,14 @@ DesignPixels`
             </button>
           )}
         </div>
+
+        {!running && !stopped && (
+          <button onClick={startManual}
+            className="mt-5 inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 transition-colors">
+            <PenLine className="w-4 h-4" />
+            Tijd handmatig invoeren
+          </button>
+        )}
       </div>
 
       {/* Result after stopping */}
@@ -297,43 +336,88 @@ DesignPixels`
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="bg-gray-50 rounded-xl p-4 text-center">
-              <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Werkelijke tijd</p>
-              <p className="text-lg font-bold text-gray-900">{formatTime(seconds)}</p>
-              <p className="text-xs text-gray-500">{Math.ceil(seconds / 60)} minuten</p>
-            </div>
+          <div className={`grid gap-4 ${manual ? 'grid-cols-1' : 'grid-cols-2'}`}>
+            {!manual && (
+              <div className="bg-gray-50 rounded-xl p-4 text-center">
+                <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Werkelijke tijd</p>
+                <p className="text-lg font-bold text-gray-900">{formatTime(seconds)}</p>
+                <p className="text-xs text-gray-500">{Math.ceil(seconds / 60)} minuten</p>
+              </div>
+            )}
             <div className="bg-purple-50 rounded-xl p-4 text-center border border-purple-100">
-              <p className="text-xs text-purple-400 uppercase tracking-wider mb-1">Afgerond</p>
-              <p className="text-lg font-bold text-purple-700">{stripsToUse * 5} minuten</p>
+              <p className="text-xs text-purple-400 uppercase tracking-wider mb-1">Af te schrijven</p>
+              <p className="text-lg font-bold text-purple-700">{formatHM(minutesToUse)}</p>
               <p className="text-xs text-purple-500">{stripsToUse} strip{stripsToUse !== 1 ? 's' : ''}</p>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs text-gray-500 mb-1.5">Aantal strips aanpassen</label>
-            <select
-              value={stripsToUse}
-              onChange={(e) => setCustomStrips(Number(e.target.value))}
-              className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
-            >
-              {Array.from({ length: Math.min(12, totalRemaining) }, (_, i) => i + 1).map(n => (
-                <option key={n} value={n}>
-                  {n} strip{n !== 1 ? 's' : ''} ({n * 5} minuten){n === suggestedStrips ? ' — voorgesteld' : ''}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1.5">Tijd (uren en minuten)</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  value={hoursPart}
+                  onChange={(e) => setDuration(Number(e.target.value), minutesPart)}
+                  className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  aria-label="Uren"
+                />
+                <span className="text-xs text-gray-400">u</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={55}
+                  step={5}
+                  value={minutesPart}
+                  onChange={(e) => setDuration(hoursPart, Number(e.target.value))}
+                  className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  aria-label="Minuten"
+                />
+                <span className="text-xs text-gray-400">m</span>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1.5">Of: aantal strips</label>
+              <input
+                type="number"
+                min={1}
+                value={stripsToUse}
+                onChange={(e) => setCustomStrips(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+              {!manual && suggestedStrips > 0 && stripsToUse !== suggestedStrips && (
+                <button type="button" onClick={() => setCustomStrips(null)} className="mt-1 text-xs text-primary hover:text-primary/80">
+                  Terug naar voorstel ({suggestedStrips})
+                </button>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1.5">Datum</label>
+              <input
+                type="date"
+                value={workDate}
+                max={todayLocal()}
+                onChange={(e) => setWorkDate(e.target.value || todayLocal())}
+                className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+            </div>
           </div>
 
-          {stripsToUse > totalRemaining && (
+          {shortage > 0 && (
             <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs text-red-600">
-              Niet genoeg strips beschikbaar ({totalRemaining} over).
+              Niet genoeg strips: er zijn er {totalRemaining} over, je komt er {shortage} tekort ({formatHM(shortage * 5)}).
+              Voeg eerst een strippenkaart toe, of schrijf {totalRemaining} strips af en leg de rest vast als werkzaamheid.
             </div>
+          )}
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs text-red-600">{error}</div>
           )}
 
           <button
             onClick={confirmLog}
-            disabled={confirming || stripsToUse > totalRemaining || stripsToUse <= 0}
+            disabled={confirming || shortage > 0 || stripsToUse <= 0}
             className="w-full flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-white px-6 py-3 rounded-xl font-medium transition-colors disabled:opacity-50"
           >
             {confirming ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle className="w-5 h-5" />}
