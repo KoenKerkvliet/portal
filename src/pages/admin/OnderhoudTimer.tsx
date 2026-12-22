@@ -4,6 +4,22 @@ import { supabase } from '../../lib/supabase'
 import type { PunchCard } from '../../types'
 import { ArrowLeft, Play, Square, RotateCcw, Ticket, Clock, CheckCircle, Loader2, PenLine } from 'lucide-react'
 
+// Standaard onderdelen van het maandelijks onderhoud, in vaste volgorde
+const MAINTENANCE_PARTS = [
+  { key: 'plugins', label: 'Plugins', text: 'diverse plugins bijgewerkt naar de nieuwste versie' },
+  { key: 'vertalingen', label: 'Vertalingen', text: 'vertalingen bijgewerkt' },
+  { key: 'thema', label: 'Thema', text: 'het thema bijgewerkt' },
+  { key: 'wordpress', label: 'WordPress', text: 'WordPress bijgewerkt naar de nieuwste versie' },
+] as const
+type MaintenanceKey = typeof MAINTENANCE_PARTS[number]['key']
+
+const buildMaintenanceText = (selected: MaintenanceKey[]) => {
+  const parts = MAINTENANCE_PARTS.filter((p) => selected.includes(p.key)).map((p) => p.text)
+  if (parts.length === 0) return ''
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} en ${parts[parts.length - 1]}`
+  return `Maandelijks onderhoud: ${list}. Daarna gecontroleerd of de website goed werkt.`
+}
+
 const todayLocal = () => {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -30,6 +46,16 @@ export default function OnderhoudTimer() {
   const [manual, setManual] = useState(false)
   const [workDate, setWorkDate] = useState(todayLocal)
   const [error, setError] = useState('')
+  const [maintenance, setMaintenance] = useState<MaintenanceKey[]>([])
+
+  // De knoppen vullen de tekst alleen zolang die niet met de hand is aangepast
+  const descriptionIsGenerated = description === buildMaintenanceText(maintenance)
+
+  const toggleMaintenance = (key: MaintenanceKey) => {
+    const next = maintenance.includes(key) ? maintenance.filter((k) => k !== key) : [...maintenance, key]
+    setMaintenance(next)
+    if (descriptionIsGenerated) setDescription(buildMaintenanceText(next))
+  }
 
   const fetchData = useCallback(async () => {
     if (!projectId) return
@@ -327,6 +353,36 @@ DesignPixels`
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Werkzaamheden</label>
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <span className="text-xs text-gray-500 mr-1">Maandelijks onderhoud:</span>
+              {MAINTENANCE_PARTS.map((p) => {
+                const active = maintenance.includes(p.key)
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => toggleMaintenance(p.key)}
+                    aria-pressed={active}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
+                      active
+                        ? 'bg-primary/10 border-primary/30 text-primary'
+                        : 'bg-gray-50 border-gray-200 text-gray-500 hover:bg-gray-100'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                )
+              })}
+              {maintenance.length > 0 && !descriptionIsGenerated && (
+                <button
+                  type="button"
+                  onClick={() => setDescription(buildMaintenanceText(maintenance))}
+                  className="text-xs text-primary hover:text-primary/80 ml-1"
+                >
+                  Opnieuw invullen
+                </button>
+              )}
+            </div>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
